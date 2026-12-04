@@ -253,6 +253,31 @@ async def test_discovery_keeps_the_served_context_length() -> None:
     ) == {'base': 131072, 'lora': None, 'odd': None}
 
 
+async def test_discovery_falls_back_to_context_length() -> None:
+    """Gateways that advertise `context_length` instead of vLLM's `max_model_len` still get a window.
+
+    `max_model_len` stays primary when both are present, and an invalid value on either field drops to None.
+    """
+
+    def response(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                'data': [
+                    {'id': 'gateway-only', 'context_length': 65536},
+                    {'id': 'both', 'max_model_len': 131072, 'context_length': 65536},
+                    {'id': 'bad-max', 'max_model_len': '32k', 'context_length': 32768},
+                    {'id': 'bad-context', 'context_length': '32k'},
+                    {'id': 'neither'},
+                ]
+            },
+        )
+
+    assert await vllm.discover(
+        vllm.Connection(url='http://localhost:8000'), transport=httpx.MockTransport(response)
+    ) == {'gateway-only': 65536, 'both': 131072, 'bad-max': 32768, 'bad-context': None, 'neither': None}
+
+
 @pytest.mark.parametrize(
     ('served', 'saved', 'expected'),
     [(131072, None, 131072), (None, None, None), (0, None, None), (131072, 32_000, 32_000)],
